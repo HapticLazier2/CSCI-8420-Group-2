@@ -104,8 +104,91 @@ Reviewers also recorded three closely related weaknesses where they came up: [CW
 
 ### Automated scanning findings
 
+#### How we ran the scan
+
+We ran all four tools against v1.8.1 in a single GitHub Actions workflow and recorded each
+version. gosec returned 220 results. Semgrep 1.188.0, using the golang and secrets rulesets,
+returned 20. govulncheck v1.10.0 flagged 44 vulnerabilities that the code actually reaches.
+CodeQL 2.27.6 returned 65.
+
+Raw output is in [`code-review/tool-output/`](tool-output/), one file per tool, plus
+`tool-versions.txt` recording the scanned commit and every version. The scanned tree is
+v1.8.1 plus the workflow file itself; no Go source differs from the release tag.
+
+| Tool | Version | Results | Raw output |
+|---|---|---|---|
+| gosec | dev (built from `@latest`, 3 Dec 2026) | 220 | [`gosec.sarif`](tool-output/gosec.sarif) |
+| Semgrep (`p/golang`, `p/secrets`) | 1.188.0 | 20 | [`semgrep.sarif`](tool-output/semgrep.sarif) |
+| govulncheck | v1.10.0 (Go 1.26.1) | 44 reachable | [`govulncheck.txt`](tool-output/govulncheck.txt) |
+| CodeQL (`security-and-quality`, Go) | 2.27.6 | 65 | [`codeql-go.sarif`](tool-output/codeql-go.sarif) |
+
+#### What held up: seven confirmed findings
+
 | ID | CWE | File & line (v1.8.1 permalink) | Finding | Severity | Source (manual / tool) | Status | Related MC / claim / threat |
 |---|---|---|---|---|---|---|---|
+| AS-01 | [CWE-400](https://cwe.mitre.org/data/definitions/400.html) | [`pkg/apiserver/apiserver.go#L338`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/apiserver.go#L338) | The Local API server doesn't set any header, read or idle timeouts. An attacker who isn't logged in can open connections and send headers very slowly to tie them up. Eventually the server stops responding to the agents and bouncers that rely on it | Medium | gosec G112 | Confirmed | DFD-1 #10 and #21; the missing rate limiting |
+| AS-02 | [CWE-400](https://cwe.mitre.org/data/definitions/400.html) | [`appsec/config.go#L227`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/acquisition/modules/appsec/config.go#L227), [`kubernetesaudit/config.go#L108`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/acquisition/modules/kubernetesaudit/config.go#L108) | The AppSec and Kubernetes audit listeners have the same missing timeouts. The Kubernetes listener also has no authentication, so one port has both problems | Medium | gosec G112 | Confirmed | D1-01, D1-02 |
+| AS-03 | [CWE-200](https://cwe.mitre.org/data/definitions/200.html) | [`cmd/crowdsec/main.go#L7`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/main.go#L7) with [`cmd/crowdsec/metrics.go#L94`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/metrics.go#L94) | Go's pprof profiler registers itself on the default HTTP router, and the Prometheus metrics server serves that same router. So `/debug/pprof` is reachable anywhere metrics are. Anyone who can reach it can pull heap dumps and goroutine dumps and run the CPU profiler as often as they like | Low, or Medium if `listen_addr` is opened up | gosec G108 | Confirmed | D1-12, D3-19 |
+| AS-04 | [CWE-295](https://cwe.mitre.org/data/definitions/295.html) | [`cmd/notification-splunk/main.go#L116`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/notification-splunk/main.go#L116) | The Splunk plugin hard-codes `InsecureSkipVerify: true`, which turns off TLS certificate checking. There's no setting to turn it back on | Medium | gosec G402, Semgrep, CodeQL | Confirmed | D3-12; extends checklist CWE-319 |
+| AS-05 | [CWE-1395](https://cwe.mitre.org/data/definitions/1395.html) | [`pkg/apiclient/clone.go#L26`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiclient/clone.go#L26) | The `klauspost/compress` library at v1.19.1 crashes (panics) on malformed compressed data (GO-2026-6865). The API client can hit this when it reads a compressed response. v1.20.2 fixes it | Medium | govulncheck | Confirmed | D2-09, D3-20 |
+| AS-06 | [CWE-916](https://cwe.mitre.org/data/definitions/916.html) | [`api_key.go#L78-L84`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/api_key.go#L78-L84) with [`clibouncer/add.go#L22`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec-cli/clibouncer/add.go#L22) | Bouncer keys are hashed with SHA-512 and no salt. That's fine for keys the system generates. But the `--key` option lets an operator choose their own key, and a weak one becomes easy to crack | Low | CodeQL `go/weak-sensitive-data-hashing` | Confirmed | **Corrects threat model D2-02** |
+| AS-07 | [CWE-117](https://cwe.mitre.org/data/definitions/117.html) | 50 sites across 20 files, for example [`api_key.go#L116`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/api_key.go#L116), [`jwt.go#L215`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/jwt.go#L215), [`appsec/request.go#L368`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/appsec/request.go#L368) | CodeQL flagged 50 places where untrusted input can end up in the logs (log injection). This matters more than usual for CrowdSec, because its logs are fed into SIEMs and into other CrowdSec instances | Low | CodeQL `go/log-injection` | Needs review | D1-12 |
+
+#### Dependency vulnerabilities
+
+Of the 44 reachable issues, 35 are in the Go standard library and come from pinning
+`go1.26.1`. Rebuilding with a patched Go release fixes all of them. The other 9 are in
+third-party libraries. Two of those have no fix, because both are in the old v4 line of the
+`pgx` database driver.
+
+| ID | Module | Found | Fixed in | Reached from |
+|---|---|---|---|---|
+| GO-2026-6865 | `github.com/klauspost/compress` | v1.19.1 | v1.20.2 | `pkg/apiclient/clone.go` (AS-05) |
+| GO-2026-6800, GO-2026-6795 | `github.com/getkin/kin-openapi` | v0.147.0 | v0.149.0 / v0.148.0 | `pkg/appsec/api_validation/`, which validates attacker-facing requests |
+| GO-2026-6443, GO-2026-6348 | `google.golang.org/grpc` | v1.83.0 | v1.83.2 / v1.83.1 | plugin broker |
+| GO-2026-6974 | `go.opentelemetry.io/otel/trace` | v1.44.0 | v1.47.0 | VictoriaLogs acquisition |
+| GO-2026-5004 | `github.com/jackc/pgx/v4` | v4.18.3 | none | database layer |
+| GO-2026-4518 | `github.com/jackc/pgproto3/v2` | v2.3.3 | none | database layer |
+
+#### False positives
+
+Most of the raw results turned out not to be real problems. We wrote down why we dismissed
+each group.
+
+| Rule | Count | Why we dismissed it |
+|---|---|---|
+| gosec G104 (unhandled errors) | 68 | Logging calls and deferred `Close()`. A style issue, not a security one |
+| gosec G304 (file inclusion via variable) | 47 | The paths come from configuration an operator writes, not from request data |
+| gosec G115 (integer overflow) | 35 | Counter and metric conversions where the input is already bounded |
+| gosec G402 (3 of 4) | 3 | `InsecureSkipVerify` is tied to a setting that defaults to off, in [`notification-http#L83`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/notification-http/main.go#L83), `http/config.go#L173` and `kafka/config.go#L104`. Only the Splunk plugin hard-codes it, which is AS-04 |
+| gosec G101 (hard-coded credentials) | 3 | Header *names*, not secrets: `APIKeyHeader = "X-Api-Key"` and `APIKeyHeaderName = "X-Crowdsec-Appsec-Api-Key"`, plus a test fixture named `this_is_a_bad_password` |
+| gosec G404 / Semgrep `math_random` | 2 | [`apic.go#L80`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/apic.go#L80) adds jitter to a timer, and `dynamic_module.go#L236` picks one obfuscation variant. Neither generates a token or a secret |
+| Semgrep `detected-private-key` | 3 | Test fixtures under `testdata/` for the HTTP and Kafka acquisition tests |
+| CodeQL `go/allocation-size-overflow` | 1 | [`challenge/crypto.go#L149`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/appsec/challenge/crypto.go#L149) sizes a slice from three lengths that can't realistically overflow, and the nonce beside it correctly uses `crypto/rand` |
+| CodeQL `go/unhandled-writable-file-close`, `go/missing-error-check` | 12 | Deferred closes and unchecked returns on local file writes. Same class as G104 |
+| gosec G117 (marshaled `Password` field) | 4 | Working as intended, since these write the credential files. They do confirm D1-03: the agent keeps its password in plaintext on disk |
+
+#### What we took away from this
+
+The four tools barely flagged the same things. Semgrep contributed one confirmed finding out
+of 20, gosec four out of 220, govulncheck a kind of finding no pattern-matching tool can
+produce, and CodeQL the two that needed data followed across functions.
+
+No single tool could have confirmed AS-03, because seeing the problem meant reading two files
+together and connecting them: one file imports the profiler, a different file three
+directories away passes `nil` as the handler. The tool pointed at a line; reading decided
+whether it mattered.
+
+AS-04 was the opposite case. gosec, Semgrep and CodeQL all flagged it on their own, and we
+found it again in the manual review. Using several tools, and checking them by hand, is what
+made the difference.
+
+AS-06 is the one that corrected us. Our threat model recorded the unsalted SHA-512 hashing of
+bouncer keys as acceptable for long random keys. CodeQL flagged it anyway, and following the
+call chain to `cscli bouncers add` showed why: the `--key` option lets an operator supply
+their own key, and that path makes a fast unsalted hash a real weakness. The earlier
+assessment was right about the default and wrong about the feature, so we corrected D2-02
+rather than leave the two documents disagreeing.
 
 ## Part 2: Key Findings and Contributions
 
