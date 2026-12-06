@@ -137,7 +137,8 @@ The DFD-1 table uses the team's existing raw reports. It groups alerts by rule u
 The [govulncheck.txt](https://github.com/HapticLazier2/CSCI-8420-Group-2/blob/8d376efec362620f63c15891f69586c7b8c05497/code-review/tool-output/govulncheck.txt) report includes example call paths through these packages for GO-2026-6859, GO-2026-6617, GO-2026-6613, GO-2026-6612, GO-2026-6611, GO-2026-6603, GO-2026-6600, GO-2026-6599, GO-2026-6091, GO-2026-6089, GO-2026-4982, GO-2026-4980, GO-2026-4971, GO-2026-4865. These are scanner-confirmed dependency reachability results. Operational impact for the enterprise deployment needs review.
 
 #### Decisions and bouncer/machine authentication (DFD-2)
-
+This section covers a line-by-line review of the code behind DFD-2, UC-3, MC-3.1 to MC-3.4 and claim C3. This section goes through a review of the GoLang code of V1.8.1 of the [ CrowdSec repository  ](https://github.com/crowdsecurity/crowdsec/tree/v1.8.1). This review aims to find and review code and related issues related to missing authorization (CWE-862), certificate revocation (CWE-299), clear text (CWE-319) and credential expiration ( CWE-613). The review will try to confirm that the deletion decision has no trusted ip address check while the alert decision determines the trusted IP checcks. In addition, it will confirm that the CRL check behaves properly and the bouncer’s API key never expires.  The following files are related to this section of the review, and each of the following files is being reviewed on a line-by-line basis.
+`pkg/apiserver/controllers/v1/decisions.go`, `pkg/apiserver/controllers/v1/alerts.go`, `pkg/apiserver/middlewares/v1/api_key.go`, `pkg/apiserver/middlewares/v1/tls_auth.go`, `pkg/database/bouncers.go`, `pkg/database/machines.go` 
 | ID | CWE | File & line (v1.8.1 permalink) | Finding | Severity | Source (manual / tool) | Status | Related MC / claim / threat |
 |---|---|---|---|---|---|---|---|
 

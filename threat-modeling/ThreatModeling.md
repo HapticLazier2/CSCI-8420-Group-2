@@ -460,7 +460,7 @@ From this assignment, I learned how to use a Data Flow Diagram and STRIDE to ide
 What I found most useful:
 The most useful part for me was comparing the threat model with the real CrowdSec code, documentation and default configuration. This helped me understand the difference between a control that is fully present, only partially implemented or completely missing.
 
-I also learned that trust boundaries are very important because many serious threats happen when data moves between different systems, such as between the CrowdSec Agent and LAPI. Overall, this assignment helped me understand how threat modeling can be connected with real software implementation and security gaps.
+I also learned that tr[CodeReview.md](../code-review/CodeReview.md)ust boundaries are very important because many serious threats happen when data moves between different systems, such as between the CrowdSec Agent and LAPI. Overall, this assignment helped me understand how threat modeling can be connected with real software implementation and security gaps.
 
 #### Hrudhay
 What I learned: Where you draw the trust boundaries decides what a threat model can find. TMT produced 157 threats across our three DFDs, but none of them covered how CrowdSec downloads its detection rules. Both ends of that flow were inside the same boundary, so the tool never looked at it, and that's where our worst findings ended up being.
