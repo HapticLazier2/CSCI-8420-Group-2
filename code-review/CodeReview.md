@@ -192,28 +192,38 @@ Reviewed against CWE-494, CWE-345, CWE-354 and CWE-778 in `pkg/cwhub/`, `pkg/hub
 
 ### Automated scanning findings
 
-#### How we ran the scan
+All four tools ran against v1.8.1 in one GitHub Actions workflow. Raw output is in
+[`code-review/tool-output/`](tool-output/), one file per tool.
 
-We ran all four tools against v1.8.1 in a single GitHub Actions workflow and recorded each
-version. gosec returned 220 results. Semgrep 1.188.0, using the golang and secrets rulesets,
-returned 20. govulncheck v1.10.0 flagged 44 vulnerabilities that the code actually reaches.
-CodeQL 2.27.6 returned 65.
+| Tool | Version | Results |
+|---|---|---|
+| gosec | dev (3 Dec 2026) | 220 |
+| Semgrep (`p/golang`, `p/secrets`) | 1.188.0 | 20 |
+| govulncheck | v1.10.0 | 44 reachable |
+| CodeQL (`security-and-quality`, Go) | 2.27.6 | 65 |
 
-Raw output is in [`code-review/tool-output/`](tool-output/), one file per tool, plus
-`tool-versions.txt` recording the scanned commit and every version. The scanned tree is
-v1.8.1 plus the workflow file itself; no Go source differs from the release tag.
+#### Confirmed findings
 
-| Tool | Version | Results | Raw output |
-|---|---|---|---|
-| gosec | dev (built from `@latest`, 3 Dec 2026) | 220 | [`gosec.sarif`](tool-output/gosec.sarif) |
-| Semgrep (`p/golang`, `p/secrets`) | 1.188.0 | 20 | [`semgrep.sarif`](tool-output/semgrep.sarif) |
-| govulncheck | v1.10.0 (Go 1.26.1) | 44 reachable | [`govulncheck.txt`](tool-output/govulncheck.txt) |
-| CodeQL (`security-and-quality`, Go) | 2.27.6 | 65 | [`codeql-go.sarif`](tool-output/codeql-go.sarif) |
+| ID | CWE | Where | Finding | Severity | Tool | Status |
+|---|---|---|---|---|---|---|
+| AS-01 | [400](https://cwe.mitre.org/data/definitions/400.html) | [`apiserver.go#L338`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/apiserver.go#L338) | No HTTP timeouts on the Local API server | Medium | gosec G112 | Confirmed |
+| AS-02 | [400](https://cwe.mitre.org/data/definitions/400.html) | [`appsec/config.go#L227`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/acquisition/modules/appsec/config.go#L227), [`kubernetesaudit/config.go#L108`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/acquisition/modules/kubernetesaudit/config.go#L108) | No HTTP timeouts on the AppSec and Kubernetes audit listeners; the Kubernetes one has no authentication | Medium | gosec G112 | Confirmed |
+| AS-03 | [200](https://cwe.mitre.org/data/definitions/200.html) | [`main.go#L7`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/main.go#L7) + [`metrics.go#L94`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/metrics.go#L94) | `/debug/pprof` is served wherever metrics are | Low | gosec G108 | Confirmed |
+| AS-04 | [295](https://cwe.mitre.org/data/definitions/295.html) | [`notification-splunk/main.go#L116`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/notification-splunk/main.go#L116) | Splunk plugin hard-codes `InsecureSkipVerify: true` | Medium | gosec G402, Semgrep, CodeQL | Confirmed |
+| AS-05 | [1395](https://cwe.mitre.org/data/definitions/1395.html) | [`apiclient/clone.go#L26`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiclient/clone.go#L26) | `klauspost/compress` v1.19.1 panics on malformed data (GO-2026-6865); fixed in v1.20.2 | Medium | govulncheck | Confirmed |
+| AS-06 | [916](https://cwe.mitre.org/data/definitions/916.html) | [`api_key.go#L78-L84`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/api_key.go#L78-L84) + [`clibouncer/add.go#L22`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec-cli/clibouncer/add.go#L22) | Bouncer keys hashed with SHA-512, no salt; `--key` allows a weak operator-chosen key | Low | CodeQL | Confirmed |
+| AS-07 | [117](https://cwe.mitre.org/data/definitions/117.html) | 50 sites in 20 files, e.g. [`api_key.go#L116`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/api_key.go#L116) | Untrusted input reaches the logs | Low | CodeQL | Needs review |
 
-#### What held up: seven confirmed findings
+#### False positives
 
-| ID | CWE | File & line (v1.8.1 permalink) | Finding | Severity | Source (manual / tool) | Status | Related MC / claim / threat |
-|---|---|---|---|---|---|---|---|
+| Rule | Count | Why dismissed |
+|---|---|---|
+| gosec G104, CodeQL unhandled close / missing error check | 80 | Logging calls and deferred `Close()` |
+| gosec G304 | 47 | Paths come from operator configuration, not request data |
+| gosec G115 | 35 | Counter conversions with already-bounded input |
+| gosec G101, Semgrep `detected-private-key` | 6 | Header names and test fixtures, not real secrets |
+| gosec G117, G402 (3 of 4), G404, Semgrep `math_random`, CodeQL `go/allocation-size-overflow` | 10 | Intended credential writes, a setting that defaults to off, timer jitter, bounded lengths |
+
 ## Part 2: Key Findings and Contributions
 
 ### Summary of findings
@@ -306,4 +316,4 @@ I also learned to ask exactly what a security check protects. For example, the K
 The most useful habit I gained was tracing one finding from the scanner report back to the code. For each alert, I had to explain what the code actually did and what evidence supported my conclusion. That’s a habit I can use the next time I investigate an alert at work.
 
 ### Hrudhay
-I ran four scanners on CrowdSec (gosec, Semgrep, govulncheck and CodeQL) and expected them to overlap more than they did. Between them they flagged over 300 things. Once I'd read the code behind each one, seven were left. Triage is where I learned anything. I couldn't mark a finding true or false positive without tracing it to a real data flow, so the tool's severity rating stopped meaning much to me. Tracing like that also exposed a mistake in our own threat model. We'd called the unsalted hashing of bouncer keys low risk because the system generates the keys. Then I noticed the --key option, which lets an operator pass in a key of their own, weak or not. Another real finding only made sense with two files open side by side, and no single tool could have reported it. So the scanners were good for deciding where to look. Whether anything they found mattered, I had to work out myself.
+I ran four scanners on CrowdSec (gosec, Semgrep, govulncheck and CodeQL) and expected them to overlap more than they did. Between them they flagged over 300 things. Once I'd read the code behind each one, seven were left. Triage is where I learned anything. I couldn't mark a finding true or false positive without tracing it to a real data flow, so the tool's severity rating stopped meaning much to me. Tracing like that also exposed a mistake in our own threat model. We'd called the unsalted hashing of bouncer keys low risk because the system generates the keys. Then I noticed the `--key` option, which lets an operator pass in a key of their own, weak or not. Another real finding only made sense with two files open side by side, and no single tool could have reported it. So the scanners were good for deciding where to look. Whether anything they found mattered, I had to work out myself.
