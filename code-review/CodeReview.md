@@ -289,6 +289,10 @@ The third was reviewing code from a system perspective. Instead of reading files
 
 The most useful skill I gained was analyzing every step of a process for vulnerabilities. I used to think that writing correct code would leave no vulnerabilities, but deciding what counts as secure code is harder than I expected. Code can work exactly as intended and still be unsafe, for example by trusting a download because it arrived over HTTPS. You need a framework, such as the CWE checklist we used, and reference to best-practice standards to judge it consistently.
 
+
+#### Mujib Latifi
+
+This was my first time doing a manual code review on a codebase written in Go, a language that I just became familiar with, and it turned out to be a great learning experience. Tracing real request flows, middleware checks, and database queries across unfamiliar syntax helped me understand how security controls fit together in practice rather than just in theory. My understanding of line-level scopes is still growing as a beginner in Go; walking through each finding step by step made the security concepts and how Go code behaves under different configurations clearer for me. Overall, this was a great milestone to explore and review security issues in code and a great way to learn software assurance in practice. 
 #### Leonard Reflection
 I learned that a large codebase can't be reviewed line by line, so the strategy matters as much as the review itself. Scoping the work to the files behind our misuse cases and threat model, and giving everyone a short CWE checklist, made a codebase of about 87,000 lines manageable for five people. I also learned that the tools and the manual review find different things. The scanners caught missing timeouts and vulnerable dependencies, while the most serious issue, any agent being able to delete every ban, only showed up by reading the code and comparing two functions side by side.
 
