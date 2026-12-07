@@ -286,3 +286,8 @@ The second was how CrowdSec works inside, especially how the Hub, LAPI and CAPI 
 The third was reviewing code from a system perspective. Instead of reading files one by one, I followed each data flow from my DFD and asked what could go wrong at every step. That is how I found that a hash mismatch only produces a warning, and that the update script hides even that warning. Each line of code looked fine on its own; the weakness only showed when I followed the whole process.
 
 The most useful skill I gained was analyzing every step of a process for vulnerabilities. I used to think that writing correct code would leave no vulnerabilities, but deciding what counts as secure code is harder than I expected. Code can work exactly as intended and still be unsafe, for example by trusting a download because it arrived over HTTPS. You need a framework, such as the CWE checklist we used, and reference to best-practice standards to judge it consistently.
+
+
+## Mujib Latifi
+
+This was my first time doing a manual code review on a codebase written in Go, a language that I just became familiar with, and it turned out to be a great learning experience. Tracing real request flows, middleware checks, and database queries across unfamiliar syntax helped me understand how security controls fit together in practice rather than just in theory. My understanding of line-level scopes is still growing as a beginner in Go; walking through each finding step by step made the security concepts and how Go code behaves under different configurations clearer for me. Overall, this was a great milestone to explore and review security issues in code and a great way to learn software assurance in practice. 
