@@ -235,7 +235,7 @@ The review also found weaknesses outside the checklist: CWE-20, CWE-354, CWE-200
 
 ### Upstream contributions
 
-We plan to contribute back to CrowdSec in the same three tracks set out in our [Security Documentation Review](../Security_Documentation_Review_1.md#contributing-back), adding what the code review found. None of these has been submitted yet. Before filing anything, we will check the issue trackers for existing reports.
+We plane to contribute back to CrowdSec in the same three tracks set out in our [Security Documentation Review](../Security_Documentation_Review_1.md#contributing-back), adding what the code review found. None of these has been submitted yet. Before filing anything, we will check the issue trackers for existing reports.
 
 | Track | What we will contribute | Based on |
 |---|---|---|
