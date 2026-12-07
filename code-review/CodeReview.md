@@ -106,13 +106,66 @@ Reviewers also recorded three closely related weaknesses where they came up: [CW
 
 | ID | CWE | File & line (v1.8.1 permalink) | Finding | Severity | Source (manual / tool) | Status | Related MC / claim / threat |
 |---|---|---|---|---|---|---|---|
-
 ## Part 2: Key Findings and Contributions
 
 ### Summary of findings
 
+Our manual review produced 13 findings (CR-D1-01 to CR-D1-05 and CR-D3-01 to CR-D3-08), and automated scanning produced 7 more (AS-01 to AS-07). We also re-confirmed the ban-deletion gap from our threat model directly in the v1.8.1 code. The table below groups the significant findings by weakness and rates each one for our hypothetical operational environment.
+
+**Our hypothetical deployment.** As in our proposal, we assume an enterprise network: one central Local API (LAPI), agents and bouncers on separate hosts on the internal network, the packaged daily Hub update timer left on, and the instance enrolled in the CrowdSec Console and sharing with the Central API (CAPI). We rate risk by how easily an attacker in that setting could exploit the weakness and what they would gain.
+
+| Rank | Finding | CWE | Where (v1.8.1) | Risk in our deployment | Why |
+|---|---|---|---|---|---|
+| 1 | Any approved machine can delete every ban (CR-D2-01, threat model D1-09) | [CWE-862](https://cwe.mitre.org/data/definitions/862.html) Missing Authorization | [`decisions.go` L101](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/controllers/v1/decisions.go#L101) and [L134](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/controllers/v1/decisions.go#L134), versus the `trusted_ips` check on alert deletion at [`alerts.go` L354](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/controllers/v1/alerts.go#L354) and [L382](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/controllers/v1/alerts.go#L382) | **High** | With many agent hosts, one stolen agent credential is likely over time. That single credential can remove every ban, including those protecting the company, from any address. |
+| 2 | Detection content is trusted without a signature: the Hub index is unsigned, data files are never hash-checked, and failed checks are hidden (CR-D3-01 to CR-D3-05) | [CWE-345](https://cwe.mitre.org/data/definitions/345.html), [CWE-494](https://cwe.mitre.org/data/definitions/494.html), [CWE-354](https://cwe.mitre.org/data/definitions/354.html), [CWE-778](https://cwe.mitre.org/data/definitions/778.html) | `pkg/cwhub/`, `pkg/hubops/download.go`, `build/debian/hubupdate.sh` | **Medium** (high impact) | It needs control of the Hub CDN, a data-file host or the TLS path, which is unlikely. But the daily timer would push bad content to every host with no review, so the impact reaches the whole deployment. |
+| 3 | Console commands and community blocklists are trusted on TLS alone (CR-D3-06, CR-D3-07) | [CWE-345](https://cwe.mitre.org/data/definitions/345.html) | [`apic.go`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/apic.go#L610), [`papi.go`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/papi.go#L129-L158) | **Medium** | A compromised Console account or CAPI could add bans or delete local ones. Our deployment is enrolled, so this path is live. |
+| 4 | Servers with no timeouts: the LAPI, AppSec and Kubernetes audit listeners (AS-01, AS-02, CR-D1-03) | [CWE-400](https://cwe.mitre.org/data/definitions/400.html) Uncontrolled Resource Consumption | [`apiserver.go` L338](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/apiserver.go#L338) | **Medium** | Anyone on the internal network can tie up the LAPI with slow connections, without logging in. Bouncers then stop receiving new decisions. |
+| 5 | No limit on login attempts (CR-D1-04) | [CWE-307](https://cwe.mitre.org/data/definitions/307.html) | [`jwt.go` L125–172](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiserver/middlewares/v1/jwt.go#L125-L172) | **Medium** | Password guessing against machine accounts is unlimited. Success leads directly to finding #1. |
+| 6 | Syslog and Kubernetes audit inputs accept logs from any sender (CR-D1-01, CR-D1-02) | [CWE-345](https://cwe.mitre.org/data/definitions/345.html) | `pkg/acquisition/modules/syslog/`, `pkg/acquisition/modules/kubernetesaudit/` | **Medium** | An internal host that can reach the listener can send forged logs that trigger bans against innocent addresses (MC-1.1). |
+| 7 | Vulnerable dependencies the code actually reaches, including a crash in the compression library (AS-05, govulncheck) | [CWE-1395](https://cwe.mitre.org/data/definitions/1395.html) Dependency on Vulnerable Third-Party Component | [`clone.go` L26](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/pkg/apiclient/clone.go#L26) and the [govulncheck report](tool-output/govulncheck.txt) | **Medium** | Most are fixed by rebuilding with patched versions, which is easy for us but only if someone tracks it. |
+| 8 | Splunk notification plugin turns off TLS certificate checking (AS-04) | [CWE-295](https://cwe.mitre.org/data/definitions/295.html) Improper Certificate Validation | [`notification-splunk/main.go` L116](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/notification-splunk/main.go#L116) | **Medium** if Splunk is used | An enterprise is likely to forward alerts to a SIEM, and the setting can't be turned back on. |
+| 9 | Go's profiler is reachable on the metrics port (AS-03) | [CWE-200](https://cwe.mitre.org/data/definitions/200.html) Exposure of Sensitive Information | [`main.go` L7](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/main.go#L7), [`metrics.go` L94](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/cmd/crowdsec/metrics.go#L94) | **Low** (Medium if the metrics port is opened for monitoring) | Monitoring tools often need the metrics port opened, which would also expose memory dumps. |
+| 10 | Smaller issues: operator-chosen bouncer keys hashed without salt (AS-06), Console deletions logged without the user (CR-D3-08), possible log injection (AS-07), IPv6 sender addresses cut short (CR-D1-05) | [CWE-916](https://cwe.mitre.org/data/definitions/916.html), [CWE-778](https://cwe.mitre.org/data/definitions/778.html), [CWE-117](https://cwe.mitre.org/data/definitions/117.html), [CWE-20](https://cwe.mitre.org/data/definitions/20.html) | See each finding above | **Low** | Each one makes another attack easier to hide or harder to trace, but none gives an attacker control on its own. |
+
+**How our CWE checklist turned out**
+
+| Checklist CWE | Result |
+|---|---|
+| CWE-862 Missing Authorization | Found: ban deletion (rank 1) |
+| CWE-307 Excessive Authentication Attempts | Found: CR-D1-04 |
+| CWE-319 Cleartext Transmission | Covered by the DFD-2 review |
+| CWE-299 Certificate Revocation | Covered by the DFD-2 review |
+| CWE-494 Download Without Integrity Check | Found: CR-D3-02 |
+| CWE-345 Data Authenticity | Found: CR-D1-01, CR-D1-02, CR-D3-01, CR-D3-06, CR-D3-07 |
+| CWE-778 Insufficient Logging | Found: CR-D3-04, CR-D3-08 |
+| CWE-409 / CWE-400 Resource Consumption | Partly held: request bodies are capped after decompression. Found: missing timeouts (AS-01, AS-02, CR-D1-03) |
+| CWE-250 Unnecessary Privileges | No new code finding; the root service account remains a threat model gap (D3-19) |
+| CWE-1333 Regular Expression Complexity | Ruled out: the Grok library uses Go's RE2 engine, which can't backtrack catastrophically |
+
+The review also found weaknesses outside the checklist: CWE-20, CWE-354, CWE-200, CWE-295, CWE-1395, CWE-916 and CWE-117.
+
+**What held up.** Request bodies are capped after decompression, item files are hash-checked against the index, data-file paths are protected against path traversal, the HTTP log input supports authentication and mTLS, and CAPI can only delete decisions that came from CAPI.
+
 ### Upstream contributions
 
+We plan to contribute back to CrowdSec in the same three tracks set out in our [Security Documentation Review](../Security_Documentation_Review_1.md#contributing-back), adding what the code review found. None of these has been submitted yet. Before filing anything, we will check the issue trackers for existing reports.
+
+| Track | What we will contribute | Based on |
+|---|---|---|
+| **1. Private disclosure first.** Email `security@crowdsec.net`, as [`SECURITY.md`](https://github.com/crowdsecurity/crowdsec/blob/v1.8.1/SECURITY.md) asks, and wait for a response before publishing anything | The ban-deletion gap (CWE-862), unauthenticated per-message Console commands (CR-D3-07), and the Splunk plugin's disabled TLS checks (AS-04, also DR-14). These join the items already planned for private disclosure: DR-2, DR-3, DR-4 and DR-6 | This code review; Security Documentation Review |
+| **2. Issues first, then pull requests.** Open an issue to agree on the fix with the maintainers | Signing the Hub index and adding hashes for data files (CR-D3-01, CR-D3-02); reporting a hash mismatch as an error and removing `--error` from `hubupdate.sh` (CR-D3-03, CR-D3-04); adding server timeouts (AS-01, AS-02); a login attempt limit (CR-D1-04); keeping pprof off the metrics port (AS-03). These join the issues already planned: DR-3, DR-6, DR-7, DR-15 and DR-18 | This code review; threat model gaps; Security Documentation Review |
+| **3. Public pull requests.** Safe to make public right away | Upgrading the vulnerable dependencies govulncheck found (AS-05), since their advisories are already public; fixing IPv6 sender addresses (CR-D1-05); documentation pull requests to [`crowdsec-docs`](https://github.com/crowdsecurity/crowdsec-docs), including making TLS a required step in the multi-server setup guide, plus the documentation fixes already planned (DR-1, DR-2, DR-5, DR-8, DR-12, DR-13, DR-16) | This code review; threat model D1-05; Security Documentation Review |
+
 ### Team collaboration
+
+Our task assignments, issues and pull requests for this assignment are in our repository: **[HapticLazier2/csci-8420-group-2](https://github.com/HapticLazier2/csci-8420-group-2)** · [Project Board](https://github.com/users/StevePhan412/projects/1) · [Issues](https://github.com/HapticLazier2/csci-8420-group-2/issues)
+
+| Member | Responsibilities |
+|---|---|
+| Leonard Meredith | Lead: review strategy, CWE checklist, issues and board, Part 2, assembly and submission |
+| Kowshik Chowdhury | Manual review of log ingestion and agent login (DFD-1) |
+| Mujib Latifi | Manual review of decisions and bouncer/machine authentication (DFD-2) |
+| Trung Phan | Manual review of Hub content and cloud services (DFD-3) |
+| Hrudhay Rao Chepyala | Automated scanning with gosec, Semgrep, govulncheck and CodeQL, and triage of the results |
 
 ### Reflection
